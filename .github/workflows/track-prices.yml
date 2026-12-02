@@ -1,0 +1,44 @@
+name: Track prices
+
+on:
+  schedule:
+    - cron: "23 14 * * *"   # daily, 14:23 UTC (morning in the US)
+  workflow_dispatch:         # "Run workflow" button for a manual check
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: track-prices
+  cancel-in-progress: false
+
+jobs:
+  track:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Check prices and build dashboard
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          PRICE_TRACKER_SHEET_ID: ${{ vars.PRICE_TRACKER_SHEET_ID }}
+          PRICE_TRACKER_MODEL: ${{ vars.PRICE_TRACKER_MODEL || 'claude-opus-5-5' }}
+        run: python -m price_tracker run --site site
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
