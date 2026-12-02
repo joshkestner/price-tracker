@@ -153,7 +153,7 @@ def record(backend, path: Path) -> None:
               f"({best['size']:g} {item.unit} for ${best['price']:.2f}){flag}")
     other = [r for r in new_rows if r["status"] != "ok"]
     if other:
-        print(f"  {len(other)} reading(s) not OK: " + ", ".join(sorted({f'{r['store']} ({r['status']})' for r in other})))
+        print(f"  {len(other)} reading(s) not OK: " + ", ".join(sorted({"%s (%s)" % (r["store"], r["status"]) for r in other})))
 
 
 def build_demo(site: Path) -> Path:
