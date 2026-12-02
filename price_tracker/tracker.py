@@ -12,49 +12,49 @@ from .models import Item, Offer
 # A reading this far from the item's recent typical price is kept but marked
 # "suspect" and never counted as a sale. Real sales on staples rarely beat 40%.
 LOW_RATIO, HIGH_RATIO = 0.6, 1.8
-ABS_MIN_PER_LB, ABS_MAX_PER_LB = 0.25, 25.0
 
 
-def typical_per_lb(history: list[dict], item_id: str, last_n: int = 60) -> float | None:
+def typical_per_unit(history: list[dict], item_id: str, last_n: int = 60) -> float | None:
     values = [
-        float(r["per_lb"])
+        float(r["per_unit"])
         for r in history
-        if r.get("item_id") == item_id and r.get("status") == "ok" and r.get("per_lb")
+        if r.get("item_id") == item_id and r.get("status") == "ok" and r.get("per_unit")
     ][-last_n:]
     return statistics.median(values) if len(values) >= 3 else None
 
 
-def classify(offer: Offer, per_lb: float | None, typical: float | None) -> tuple[str, str]:
+def classify(offer: Offer, per_unit: float | None, typical: float | None, unit: str = "lb") -> tuple[str, str]:
     """Return (status, reason)."""
-    if offer.price is None or per_lb is None:
+    if offer.price is None or per_unit is None:
         return "unavailable", offer.note or "no price found"
     if offer.in_stock is False:
         return "out_of_stock", ""
-    if not ABS_MIN_PER_LB <= per_lb <= ABS_MAX_PER_LB:
-        return "suspect", f"${per_lb:.2f}/lb is outside the plausible range"
-    if typical and not LOW_RATIO * typical <= per_lb <= HIGH_RATIO * typical:
-        return "suspect", f"${per_lb:.2f}/lb is far from the usual ${typical:.2f}/lb"
+    if offer.price <= 0:
+        return "suspect", "price is zero or negative"
+    if typical and not LOW_RATIO * typical <= per_unit <= HIGH_RATIO * typical:
+        return "suspect", f"${per_unit:.2f}/{unit} is far from the usual ${typical:.2f}/{unit}"
     if offer.confidence == "low":
         return "suspect", "low-confidence reading"
     return "ok", ""
 
 
 def rows_for(item: Item, store: str, offers: list[Offer], history: list[dict], checked_at: str) -> list[dict]:
-    typical = typical_per_lb(history, item.id)
+    typical = typical_per_unit(history, item.id)
     rows = []
-    for size in item.sizes_lb:
-        offer = next((o for o in offers if abs(o.size_lb - size) < 0.6), None)
+    for size in item.sizes:
+        offer = next((o for o in offers if abs(o.size - size) <= max(0.02 * size, 0.01)), None)
         if offer is None:
-            offer = Offer(size_lb=size, price=None, note="size not reported")
-        per_lb = round(offer.price / size, 4) if offer.price else None
-        status, reason = classify(offer, per_lb, typical)
+            offer = Offer(size=size, price=None, note="size not reported")
+        per_unit = round(offer.price / size, 4) if offer.price else None
+        status, reason = classify(offer, per_unit, typical, item.unit)
         rows.append({
             "checked_at": checked_at,
             "item_id": item.id,
             "store": store,
-            "size_lb": size,
+            "size": size,
+            "unit": item.unit,
             "price": offer.price,
-            "per_lb": per_lb,
+            "per_unit": per_unit,
             "regular_price": offer.regular_price,
             "in_stock": offer.in_stock,
             "free_shipping": offer.free_shipping,
@@ -84,11 +84,11 @@ def run(store_backend, checker: Checker, log=print) -> list[dict]:
                 log(f"  ! {item.id} @ {store}: {e}", file=sys.stderr)
                 rows = [{
                     "checked_at": checked_at, "item_id": item.id, "store": store,
-                    "size_lb": size, "status": "error", "note": str(e),
-                } for size in item.sizes_lb]
+                    "size": size, "unit": item.unit, "status": "error", "note": str(e),
+                } for size in item.sizes]
             for r in rows:
-                price = f"${r['price']:.2f} (${r['per_lb']:.2f}/lb)" if r.get("price") else "-"
-                log(f"  {item.id} @ {store} {r['size_lb']:g} lb: {price} [{r['status']}]")
+                price = f"${r['price']:.2f} (${r['per_unit']:.2f}/{item.unit})" if r.get("price") else "-"
+                log(f"  {item.id} @ {store} {r['size']:g} {item.unit}: {price} [{r['status']}]")
             new_rows.extend(rows)
 
     store_backend.append_history(new_rows)

@@ -1,9 +1,12 @@
 name: Track prices
 
+# Optional API mode (billed separately from a Claude plan). The daily check
+# normally runs as a scheduled Claude task instead; see DAILY_RUN.md.
+# To use this workflow, add the secrets from README.md and uncomment the schedule.
 on:
-  schedule:
-    - cron: "23 14 * * *"   # daily, 14:23 UTC (morning in the US)
-  workflow_dispatch:         # "Run workflow" button for a manual check
+  # schedule:
+  #   - cron: "23 14 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read

@@ -29,7 +29,7 @@ Rules:
   Repeat Delivery, membership-only prices, and coupons that need clipping
   (mention a coupon in `note` if you see one, but keep it out of `price`).
 - Make sure the product is exactly the one described: same brand, line, flavor,
-  life stage and bag size. Similar products (another flavor, "large breed",
+  variety and package size. Similar products (another flavor, "large breed",
   "sensitive", a different weight) do not count. If you can't find the exact
   product at this store, return no offer for that size and say why.
 - Prefer the store's own product page. If it can't be read, a search result
@@ -57,7 +57,7 @@ REPORT_TOOL = {
                 "items": {
                     "type": "object",
                     "properties": {
-                        "size_lb": {"type": "number"},
+                        "size": {"type": "number"},
                         "price": _NULLABLE_NUM,
                         "regular_price": _NULLABLE_NUM,
                         "in_stock": _NULLABLE_BOOL,
@@ -70,7 +70,7 @@ REPORT_TOOL = {
                         "note": {"type": "string"},
                     },
                     "required": [
-                        "size_lb", "price", "regular_price", "in_stock", "free_shipping",
+                        "size", "price", "regular_price", "in_stock", "free_shipping",
                         "shipping_note", "sold_by", "source_url", "observed_how", "confidence", "note",
                     ],
                     "additionalProperties": False,
@@ -99,18 +99,18 @@ class Checker(Protocol):
 
 
 def build_prompt(item: Item, store: str) -> str:
-    sizes = " and ".join(f"{s:g} lb" for s in item.sizes_lb)
+    sizes = " and ".join(f"{s:g} {item.unit}" for s in item.sizes)
     lines = [
         f"Store: {store}",
         f"Product: {item.name}",
-        f"Bag sizes to price: {sizes}",
+        f"Package sizes to price: {sizes}",
     ]
     if item.match_notes:
         lines.append(f"How to recognize the exact product: {item.match_notes}")
     if store in item.urls:
         lines.append(f"Known product page at this store: {item.urls[store]}")
     lines.append(
-        "Find today's one-time price at this store for each bag size, "
+        "Find today's one-time price at this store for each package size, "
         "plus stock and shipping information, then call report_prices."
     )
     return "\n".join(lines)

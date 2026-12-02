@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Literal, Optional
 
@@ -9,7 +10,10 @@ from pydantic import BaseModel, Field
 
 # Fixed store order. Dashboard colors follow this order, so a store keeps its
 # color even when other stores are added or removed from an item.
-KNOWN_STORES = ["Amazon", "Chewy", "PetSmart", "Walmart", "Pet Supermarket", "Petsense"]
+KNOWN_STORES = [
+    "Amazon", "Chewy", "PetSmart", "Walmart", "Pet Supermarket", "Petsense",
+    "Target", "Costco", "Kroger", "Sam's Club", "Home Depot", "Lowe's",
+]
 
 
 @dataclass
@@ -18,9 +22,10 @@ class Item:
 
     id: str
     name: str
-    sizes_lb: list[float]
-    stores: list[str]
-    target_per_lb: Optional[float] = None
+    sizes: list[float]
+    unit: str = "lb"
+    stores: list[str] = field(default_factory=list)
+    target_per_unit: Optional[float] = None
     match_notes: str = ""
     urls: dict[str, str] = field(default_factory=dict)
     active: bool = True
@@ -36,13 +41,14 @@ class Item:
                 store, url = part.split("=", 1)
                 urls[store.strip()] = url.strip()
 
-        target = text("target_per_lb")
+        target = text("target_per_unit")
         return cls(
             id=text("id"),
             name=text("name"),
-            sizes_lb=[float(s) for s in text("sizes_lb").split(",") if s.strip()],
+            sizes=[float(s) for s in re.findall(r"\d+(?:\.\d+)?", text("sizes"))],
+            unit=text("unit") or "lb",
             stores=[s.strip() for s in text("stores").split(",") if s.strip()],
-            target_per_lb=float(target) if target else None,
+            target_per_unit=float(target) if target else None,
             match_notes=text("match_notes"),
             urls=urls,
             active=text("active").lower() not in {"no", "false", "0", "n"},
@@ -50,9 +56,9 @@ class Item:
 
 
 class Offer(BaseModel):
-    """What Claude reports for one bag size at one store."""
+    """What Claude reports for one package size at one store."""
 
-    size_lb: float
+    size: float
     price: Optional[float] = Field(description="One-time purchase price in USD, before tax")
     regular_price: Optional[float] = None
     in_stock: Optional[bool] = None
@@ -74,9 +80,10 @@ HISTORY_COLUMNS = [
     "checked_at",
     "item_id",
     "store",
-    "size_lb",
+    "size",
+    "unit",
     "price",
-    "per_lb",
+    "per_unit",
     "regular_price",
     "in_stock",
     "free_shipping",
@@ -89,4 +96,4 @@ HISTORY_COLUMNS = [
     "note",
 ]
 
-ITEM_COLUMNS = ["id", "name", "match_notes", "sizes_lb", "stores", "target_per_lb", "urls", "active"]
+ITEM_COLUMNS = ["id", "name", "match_notes", "sizes", "unit", "stores", "target_per_unit", "urls", "active"]

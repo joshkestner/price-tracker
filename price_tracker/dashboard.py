@@ -31,20 +31,20 @@ def summarize(items: list[Item], history: list[dict]) -> list[dict]:
     out = []
     for item in items:
         rows = [r for r in history if r.get("item_id") == item.id]
-        ok = [r for r in rows if r.get("status") == "ok" and _num(r.get("per_lb"))]
+        ok = [r for r in rows if r.get("status") == "ok" and _num(r.get("per_unit"))]
 
         # Latest reading per (store, size).
         latest: dict[tuple, dict] = {}
         for r in rows:
-            latest[(r["store"], _num(r["size_lb"]))] = r
+            latest[(r["store"], _num(r["size"]))] = r
 
         current = []
         for (store, size), r in sorted(latest.items(), key=lambda kv: (_store_rank(kv[0][0]), kv[0][1] or 0)):
             current.append({
                 "store": store,
-                "size_lb": size,
+                "size": size,
                 "price": _num(r.get("price")),
-                "per_lb": _num(r.get("per_lb")),
+                "per_unit": _num(r.get("per_unit")),
                 "regular_price": _num(r.get("regular_price")),
                 "free_shipping": _yesno(r.get("free_shipping")),
                 "shipping_note": r.get("shipping_note", ""),
@@ -54,33 +54,34 @@ def summarize(items: list[Item], history: list[dict]) -> list[dict]:
                 "url": _safe_url(r.get("source_url", "")),
             })
 
-        # Chart series: per store, per day, the cheapest $/lb across tracked sizes.
+        # Chart series: per store, per day, the cheapest price per unit across tracked sizes.
         by_store_day: dict[str, dict[str, dict]] = defaultdict(dict)
         for r in ok:
             day = r["checked_at"][:10]
             prev = by_store_day[r["store"]].get(day)
-            if prev is None or _num(r["per_lb"]) < prev["per_lb"]:
+            if prev is None or _num(r["per_unit"]) < prev["per_unit"]:
                 by_store_day[r["store"]][day] = {
-                    "date": day, "per_lb": _num(r["per_lb"]),
-                    "price": _num(r["price"]), "size_lb": _num(r["size_lb"]),
+                    "date": day, "per_unit": _num(r["per_unit"]),
+                    "price": _num(r["price"]), "size": _num(r["size"]),
                 }
         series = [
             {"store": s, "points": [by_store_day[s][d] for d in sorted(by_store_day[s])]}
             for s in sorted(by_store_day, key=_store_rank)
         ]
 
-        live = [c for c in current if c["status"] == "ok" and c["per_lb"]]
-        best = min(live, key=lambda c: c["per_lb"]) if live else None
-        lowest = min(ok, key=lambda r: _num(r["per_lb"])) if ok else None
+        live = [c for c in current if c["status"] == "ok" and c["per_unit"]]
+        best = min(live, key=lambda c: c["per_unit"]) if live else None
+        lowest = min(ok, key=lambda r: _num(r["per_unit"])) if ok else None
         out.append({
             "id": item.id,
             "name": item.name,
-            "target_per_lb": item.target_per_lb,
+            "unit": item.unit,
+            "target_per_unit": item.target_per_unit,
             "best": best,
-            "on_sale": bool(best and item.target_per_lb and best["per_lb"] <= item.target_per_lb),
+            "on_sale": bool(best and item.target_per_unit and best["per_unit"] <= item.target_per_unit),
             "lowest": {
-                "per_lb": _num(lowest["per_lb"]), "store": lowest["store"],
-                "date": lowest["checked_at"][:10], "size_lb": _num(lowest["size_lb"]),
+                "per_unit": _num(lowest["per_unit"]), "store": lowest["store"],
+                "date": lowest["checked_at"][:10], "size": _num(lowest["size"]),
             } if lowest else None,
             "current": current,
             "series": series,
@@ -108,12 +109,8 @@ def build(items: list[Item], history: list[dict], out_dir: str | Path, sample: b
     return path
 
 
-TEMPLATE = r"""<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Price Tracker</title>
+TEMPLATE = r"""<title>Price Tracker</title>
+<meta name="claude:viewport-fit-sides" content="cover">
 <style>
 :root {
   color-scheme: light;
@@ -141,7 +138,8 @@ TEMPLATE = r"""<!doctype html>
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--page); color: var(--ink);
   font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { max-width: 980px; margin: 0 auto; padding: 24px 16px 48px; }
+main { max-width: 980px; margin: 0 auto; padding-block: 24px 48px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
 header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 h1 { font-size: 22px; margin: 0; }
 .meta { color: var(--ink-2); font-size: 13px; }
@@ -184,8 +182,6 @@ a { color: inherit; }
 .empty { color: var(--ink-2); padding: 24px 0; }
 @media (max-width: 520px) { .card { padding: 14px; } .tile .value { font-size: 22px; } }
 </style>
-</head>
-<body>
 <main>
   <header>
     <h1>Price Tracker</h1>
@@ -211,8 +207,8 @@ a { color: inherit; }
     return el;
   };
   const money = (v) => v == null ? "–" : "$" + v.toFixed(2);
-  const perLb = (v) => v == null ? "–" : "$" + v.toFixed(2) + "/lb";
-  const lb = (v) => v == null ? "" : (+v).toString() + " lb";
+  const perU = (v, u) => v == null ? "–" : "$" + v.toFixed(v < 1 ? 3 : 2) + "/" + u;
+  const sz = (v, u) => v == null ? "" : (+v).toString() + " " + u;
   const fmtDate = (d) => new Date(d + "T12:00:00Z").toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
   // Color follows the store, in a fixed order (never by rank).
@@ -250,11 +246,11 @@ a { color: inherit; }
       tiles.append(t);
     };
     const b = item.best;
-    tile("Best price today", b ? perLb(b.per_lb) : "–", b ? `${b.store}, ${lb(b.size_lb)} bag for ${money(b.price)}` : "No readings yet");
-    tile("Your target", item.target_per_lb ? perLb(item.target_per_lb) : "Not set",
-         item.target_per_lb && b ? (item.on_sale ? "Reached" : `${money(b.per_lb - item.target_per_lb)}/lb to go`) : "");
+    tile("Best price today", b ? perU(b.per_unit, item.unit) : "–", b ? `${b.store}, ${sz(b.size, item.unit)} for ${money(b.price)}` : "No readings yet");
+    tile("Your target", item.target_per_unit ? perU(item.target_per_unit, item.unit) : "Not set",
+         item.target_per_unit && b ? (item.on_sale ? "Reached" : `${perU(b.per_unit - item.target_per_unit, item.unit)} to go`) : "");
     const lo = item.lowest;
-    tile("Lowest seen", lo ? perLb(lo.per_lb) : "–", lo ? `${lo.store}, ${fmtDate(lo.date)}` : "");
+    tile("Lowest seen", lo ? perU(lo.per_unit, item.unit) : "–", lo ? `${lo.store}, ${fmtDate(lo.date)}` : "");
     card.append(tiles);
 
     const chartSlot = $("div");
@@ -279,14 +275,14 @@ a { color: inherit; }
       const sp = $("span"); const k = $("i", { class: "key" }); k.style.background = storeColor(s.store);
       sp.append(k, document.createTextNode(s.store)); legend.append(sp);
     }
-    if (item.target_per_lb) {
+    if (item.target_per_unit) {
       const sp = $("span"); sp.append($("i", { class: "key dash" }), document.createTextNode("Your target")); legend.append(sp);
     }
     wrap.append(legend);
 
     const dates = [...new Set(series.flatMap(s => s.points.map(p => p.date)))].sort();
-    const vals = series.flatMap(s => s.points.map(p => p.per_lb));
-    if (item.target_per_lb) vals.push(item.target_per_lb);
+    const vals = series.flatMap(s => s.points.map(p => p.per_unit));
+    if (item.target_per_unit) vals.push(item.target_per_unit);
     let lo = Math.min(...vals), hi = Math.max(...vals);
     const pad = Math.max((hi - lo) * 0.15, 0.05); lo = Math.max(0, lo - pad); hi = hi + pad;
 
@@ -296,7 +292,7 @@ a { color: inherit; }
     const y = (v) => m.t + (1 - (v - lo) / (hi - lo)) * (H - m.t - m.b);
 
     const svg = S("svg", { viewBox: `0 0 ${W} ${H}`, role: "img",
-      "aria-label": `Price per pound over time for ${item.name}` });
+      "aria-label": `Price per ${item.unit} over time for ${item.name}` });
 
     // Grid + y ticks
     const step = niceStep((hi - lo) / 4);
@@ -315,18 +311,18 @@ a { color: inherit; }
     });
     svg.append(S("line", { x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, stroke: "var(--axis)", "stroke-width": 1 }));
 
-    if (item.target_per_lb) {
-      svg.append(S("line", { x1: m.l, x2: W - m.r, y1: y(item.target_per_lb), y2: y(item.target_per_lb),
+    if (item.target_per_unit) {
+      svg.append(S("line", { x1: m.l, x2: W - m.r, y1: y(item.target_per_unit), y2: y(item.target_per_unit),
         stroke: "var(--ink)", "stroke-width": 1.5, "stroke-dasharray": "6 5", opacity: 0.7 }));
     }
 
     for (const s of series) {
-      const d = s.points.map((p, i) => (i ? "L" : "M") + x(p.date).toFixed(1) + " " + y(p.per_lb).toFixed(1)).join(" ");
+      const d = s.points.map((p, i) => (i ? "L" : "M") + x(p.date).toFixed(1) + " " + y(p.per_unit).toFixed(1)).join(" ");
       svg.append(S("path", { d, fill: "none", stroke: storeColor(s.store), "stroke-width": 2,
         "stroke-linejoin": "round", "stroke-linecap": "round" }));
       if (s.points.length === 1) {
         const p = s.points[0];
-        svg.append(S("circle", { cx: x(p.date), cy: y(p.per_lb), r: 4, fill: storeColor(s.store),
+        svg.append(S("circle", { cx: x(p.date), cy: y(p.per_unit), r: 4, fill: storeColor(s.store),
           stroke: "var(--surface)", "stroke-width": 2 }));
       }
     }
@@ -353,14 +349,14 @@ a { color: inherit; }
       for (const s of series) {
         const p = s.points.find(p => p.date === best);
         if (!p) continue;
-        rows.push([p.per_lb, s.store, p]);
-        dots.append(S("circle", { cx: x(best), cy: y(p.per_lb), r: 4, fill: storeColor(s.store), stroke: "var(--surface)", "stroke-width": 2 }));
+        rows.push([p.per_unit, s.store, p]);
+        dots.append(S("circle", { cx: x(best), cy: y(p.per_unit), r: 4, fill: storeColor(s.store), stroke: "var(--surface)", "stroke-width": 2 }));
       }
       rows.sort((a, b) => a[0] - b[0]);
       for (const [, store, p] of rows) {
         const row = $("div", { class: "row" });
         const k = $("i", { class: "key" }); k.style.background = storeColor(store);
-        row.append(k, $("b", {}, perLb(p.per_lb)), $("span", { class: "who" }, `${store} · ${lb(p.size_lb)} ${money(p.price)}`));
+        row.append(k, $("b", {}, perU(p.per_unit, item.unit)), $("span", { class: "who" }, `${store} · ${sz(p.size, item.unit)} ${money(p.price)}`));
         tip.append(row);
       }
       tip.style.display = "block";
@@ -385,12 +381,12 @@ a { color: inherit; }
     const wrap = $("div", { class: "table-wrap" });
     const t = $("table");
     const head = $("tr");
-    [["Store"], ["Size"], ["Price", "n"], ["Per lb", "n"], ["Was", "n"], ["Shipping"], ["Status"], ["Checked"]]
+    [["Store"], ["Size"], ["Price", "n"], ["Per " + item.unit, "n"], ["Was", "n"], ["Shipping"], ["Status"], ["Checked"]]
       .forEach(([h, c]) => head.append($("th", c ? { class: c } : {}, h)));
     const thead = $("thead"); thead.append(head); t.append(thead);
     const body = $("tbody");
     for (const c of item.current) {
-      const tr = $("tr", item.best && c.store === item.best.store && c.size_lb === item.best.size_lb ? { class: "best" } : {});
+      const tr = $("tr", item.best && c.store === item.best.store && c.size === item.best.size ? { class: "best" } : {});
       const storeCell = $("td");
       if (c.url) storeCell.append($("a", { href: c.url, target: "_blank", rel: "noopener noreferrer" }, c.store));
       else storeCell.textContent = c.store;
@@ -399,8 +395,8 @@ a { color: inherit; }
       const statusCell = $("td", {}, status);
       if (c.note) statusCell.title = c.note;
       if (c.status !== "ok") statusCell.className = "muted";
-      tr.append(storeCell, $("td", {}, lb(c.size_lb)), $("td", { class: "n" }, money(c.price)),
-        $("td", { class: "n" }, perLb(c.per_lb)), $("td", { class: "n" }, c.regular_price ? money(c.regular_price) : "–"),
+      tr.append(storeCell, $("td", {}, sz(c.size, item.unit)), $("td", { class: "n" }, money(c.price)),
+        $("td", { class: "n" }, perU(c.per_unit, item.unit)), $("td", { class: "n" }, c.regular_price ? money(c.regular_price) : "–"),
         $("td", {}, ship), statusCell, $("td", { class: "muted" }, c.checked_at ? fmtDate(c.checked_at.slice(0, 10)) : "–"));
       body.append(tr);
     }
@@ -410,6 +406,4 @@ a { color: inherit; }
   }
 })();
 </script>
-</body>
-</html>
 """
