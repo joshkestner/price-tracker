@@ -16,9 +16,21 @@ from price_tracker.tracker import classify, rows_for, run
 DATA = Path(__file__).resolve().parent.parent / "data"
 
 
+def _dog_food_only(dest: Path) -> None:
+    """Tests use the dog-food row only, so adding items to data/ never breaks them."""
+    with (DATA / "items.csv").open(newline="") as f:
+        reader = csv.DictReader(f)
+        rows = [r for r in reader if r["id"] == "proplan-chicken-rice"]
+        fields = reader.fieldnames
+    with dest.open("w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=fields)
+        w.writeheader()
+        w.writerows(rows)
+
+
 @pytest.fixture
 def store(tmp_path):
-    shutil.copy(DATA / "items.csv", tmp_path / "items.csv")
+    _dog_food_only(tmp_path / "items.csv")
     return CsvStore(tmp_path)
 
 
@@ -163,7 +175,7 @@ from price_tracker.__main__ import import_items, record
 
 def test_import_items_accepts_sheet_export_and_rejects_broken_lists(tmp_path):
     good = tmp_path / "sheet.csv"
-    shutil.copy(DATA / "items.csv", good)
+    _dog_food_only(good)
     import_items(good, tmp_path / "out")
     assert CsvStore(tmp_path / "out").load_items()[0].sizes == [35.0, 47.0]
 
