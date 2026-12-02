@@ -93,6 +93,13 @@ def import_items(src: Path, folder: Path) -> None:
     if problems:
         sys.exit("Item list has problems, not imported:\n  " + "\n  ".join(problems))
     folder.mkdir(parents=True, exist_ok=True)
+    before = set()
+    if (folder / "items.csv").exists():
+        before = {i.id for i in CsvStore(folder).load_items() if i.id}
+    if before - seen:
+        print("NOTE: not in the Sheet, so no longer tracked: " + ", ".join(sorted(before - seen)))
+    if before and seen - before:
+        print("New in the Sheet: " + ", ".join(sorted(seen - before)))
     with (folder / "items.csv").open("w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=ITEM_COLUMNS, extrasaction="ignore")
         w.writeheader()

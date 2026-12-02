@@ -25,6 +25,8 @@ python -m price_tracker import-items "<path of the saved CSV>"
 
 If the download or the import fails, keep using the existing `data/items.csv`
 and mention it in the summary.
+If the import prints a `NOTE:` line (items no longer tracked) or `New in the
+Sheet`, mention it in the summary too.
 
 ## 2. See today's checks
 
